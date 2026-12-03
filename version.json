@@ -4,7 +4,7 @@
   "minSupportedVersion": "1.0.0",
   "apkFileName": "SambayangReminder.apk",
   "downloadUrl": "https://github.com/bensdev932/SambayangReminder/releases/download/v1.1.0/SambayangReminder.apk",
-  "sha256": "",
+  "sha256": "8802a3719fe9bdc7bed12ebc1e004955c76d5e823396e657c2fc73185196a172",
   "releaseNotes": "Added live Qibla Direction compass sheet with spherical bearing calculation, Haversine distance to Kaaba, circular shortest-arc heading smoothing, ±5° emerald alignment lock-on with haptics, and automatic calibration guidance.",
-  "publishedAt": "2026-12-04T06:55:00Z"
+  "publishedAt": "2026-12-03T23:22:01.928Z"
 }
