@@ -36,6 +36,11 @@ import {
   getIslamicEventInfo,
   type PrayerName,
 } from '../domain/prayer-calendar';
+import {
+  loadLocationAndWeatherProgressively,
+  type CachedLocationWeather,
+  type WeatherSample,
+} from '../domain/weather-loader';
 
 // Local Adhan audio files
 const standardAdhanAudio = require('../../assets/audio/adhan.mp3');
@@ -310,65 +315,117 @@ export default function HomeScreen() {
 
 
 
-  // Fetch location & reverse geocode
+  // Fetch location, reverse geocode & Open-Meteo weather progressively without sequential blocking
   const fetchLocationAndWeather = useCallback(async () => {
-    let lat = FALLBACK_LOCATION.latitude;
-    let lng = FALLBACK_LOCATION.longitude;
-    let resolvedName = FALLBACK_LOCATION.name;
+    const WEATHER_CACHE_KEY = 'cached_location_weather_v1';
+    const MAX_LAST_KNOWN_AGE_MS = 30 * 60 * 1000;
+    const GPS_TIMEOUT_MS = 3000;
+    const WEATHER_TIMEOUT_MS = 5000;
 
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
-        const loc = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
-        lat = loc.coords.latitude;
-        lng = loc.coords.longitude;
-        setCoords({ latitude: lat, longitude: lng });
-
+    const fetchOpenMeteoWithTimeout = async (
+      targetCoords: { latitude: number; longitude: number }
+    ): Promise<WeatherSample | null> => {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${targetCoords.latitude}&longitude=${targetCoords.longitude}&current=temperature_2m,weather_code`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), WEATHER_TIMEOUT_MS);
         try {
-          const rev = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-          if (rev && rev.length > 0) {
-            const first = rev[0];
-            const city =
-              first.city || first.subregion || first.district || first.region || 'Philippines';
-            const country = first.country || 'Philippines';
-            resolvedName = `${city}, ${country}`;
+          const res = await fetch(url, { signal: controller.signal });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.current && typeof data.current.temperature_2m === 'number') {
+              return {
+                temperatureCelsius: Math.round(data.current.temperature_2m),
+                weatherCode: data.current.weather_code ?? 0,
+              };
+            }
           }
         } catch {
-          resolvedName = `${lat.toFixed(2)}°, ${lng.toFixed(2)}°`;
+          // Retry once on transient timeout/network error
+        } finally {
+          clearTimeout(timer);
         }
       }
-      } catch {
-        // Use fallback coordinates smoothly
-      } finally {
-        setIsLocationResolved(true);
-      }
+      return null;
+    };
 
-      setLocationName(resolvedName);
-
-    // Fetch Open-Meteo weather
-    try {
-      const res = await fetch(
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,weather_code`
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.current) {
-          const temp = Math.round(data.current.temperature_2m);
-          const code = data.current.weather_code ?? 0;
-          const { label, icon } = getWeatherInfo(code);
+    await loadLocationAndWeatherProgressively(
+      {
+        async loadCached() {
+          const raw = await AsyncStorage.getItem(WEATHER_CACHE_KEY);
+          return raw ? (JSON.parse(raw) as CachedLocationWeather) : null;
+        },
+        async saveCached(value) {
+          await AsyncStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(value));
+        },
+        async lastKnownLocation() {
+          const perm = await Location.getForegroundPermissionsAsync();
+          if (perm.status !== 'granted') return null;
+          const last = await Location.getLastKnownPositionAsync({ maxAge: MAX_LAST_KNOWN_AGE_MS });
+          return last
+            ? { latitude: last.coords.latitude, longitude: last.coords.longitude }
+            : null;
+        },
+        async requestFreshLocation() {
+          const { status } = await Location.requestForegroundPermissionsAsync();
+          if (status !== 'granted') return null;
+          let timeoutId: ReturnType<typeof setTimeout> | null = null;
+          try {
+            const freshPromise = Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Low,
+            });
+            const timeoutPromise = new Promise<null>((resolve) => {
+              timeoutId = setTimeout(() => resolve(null), GPS_TIMEOUT_MS);
+            });
+            const loc = await Promise.race([freshPromise, timeoutPromise]);
+            if (loc) {
+              return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+            }
+            const fallbackLast = await Location.getLastKnownPositionAsync({ maxAge: MAX_LAST_KNOWN_AGE_MS });
+            return fallbackLast
+              ? { latitude: fallbackLast.coords.latitude, longitude: fallbackLast.coords.longitude }
+              : null;
+          } finally {
+            if (timeoutId !== null) clearTimeout(timeoutId);
+          }
+        },
+        async reverseGeocode(targetCoords) {
+          try {
+            const rev = await Location.reverseGeocodeAsync({
+              latitude: targetCoords.latitude,
+              longitude: targetCoords.longitude,
+            });
+            if (rev && rev.length > 0) {
+              const first = rev[0];
+              const city =
+                first.city || first.subregion || first.district || first.region || 'Philippines';
+              const country = first.country || 'Philippines';
+              return `${city}, ${country}`;
+            }
+          } catch {
+            return `${targetCoords.latitude.toFixed(2)}°, ${targetCoords.longitude.toFixed(2)}°`;
+          }
+          return null;
+        },
+        fetchWeather: fetchOpenMeteoWithTimeout,
+      },
+      (update) => {
+        setCoords(update.coords);
+        setLocationName(update.locationName);
+        if (update.weather) {
+          const { label, icon } = getWeatherInfo(update.weather.weatherCode);
           setWeather({
-            temperature: temp,
-            weatherCode: code,
+            temperature: update.weather.temperatureCelsius,
+            weatherCode: update.weather.weatherCode,
             conditionLabel: label,
             iconName: icon,
           });
         }
+        if (update.isLocationResolved) {
+          setIsLocationResolved(true);
+        }
       }
-    } catch {
-      // Keep previous weather or null gracefully
-    }
+    );
   }, []);
 
   useEffect(() => {

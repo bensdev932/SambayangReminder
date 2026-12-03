@@ -19,6 +19,9 @@ import {
 import {
   createPrayerAlertCoordinator,
 } from '../src/domain/prayer-alert-coordinator.ts';
+import {
+  loadLocationAndWeatherProgressively,
+} from '../src/domain/weather-loader.ts';
 
 test('Native Adhan Alarm Bridge: parameter validation and timestamp logic', () => {
   const now = Date.now();
@@ -502,4 +505,87 @@ test('Domain Qibla Calculator: reference bearings, Haversine distance, alignment
   assert.strictEqual(classifyHeadingAccuracy(2), 'medium');
   assert.strictEqual(classifyHeadingAccuracy(1), 'low');
   assert.strictEqual(classifyHeadingAccuracy(0), 'uncalibrated');
+});
+
+test('Domain Weather Loader: decouples Open-Meteo from slow GPS & reverse-geocode waterfall', async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const start = Date.now();
+  const events = [];
+  let savedCache = null;
+  let weatherFetchCount = 0;
+
+  await loadLocationAndWeatherProgressively(
+    {
+      async loadCached() {
+        return {
+          latitude: 14.5995,
+          longitude: 120.9842,
+          locationName: 'Manila, Philippines',
+          temperatureCelsius: 28,
+          weatherCode: 0,
+          updatedAtEpochMs: 1770000000000,
+        };
+      },
+      async saveCached(v) {
+        savedCache = v;
+      },
+      async lastKnownLocation() {
+        return null;
+      },
+      async requestFreshLocation() {
+        await sleep(220);
+        return { latitude: 14.602, longitude: 120.986 }; // < 2km shift
+      },
+      async reverseGeocode() {
+        await sleep(200);
+        return 'Manila, Philippines';
+      },
+      async fetchWeather() {
+        weatherFetchCount++;
+        await sleep(25);
+        return { temperatureCelsius: 30, weatherCode: 1 };
+      },
+    },
+    (update) => {
+      events.push({ elapsedMs: Date.now() - start, update });
+    },
+    1770000100000
+  );
+
+  assert.ok(events.length >= 2);
+  assert.strictEqual(events[0].update.weather.temperatureCelsius, 28);
+  assert.ok(events[0].elapsedMs < 80, 'Cached weather must hydrate immediately');
+  const freshEvent = events.find((e) => e.update.weather?.temperatureCelsius === 30);
+  assert.ok(freshEvent, 'Fresh weather must be emitted');
+  assert.ok(freshEvent.elapsedMs < 180, 'Fresh weather must arrive before slow GPS finishes');
+  assert.strictEqual(weatherFetchCount, 1, 'Close-range GPS shift <2km must not re-fetch weather');
+  assert.strictEqual(savedCache?.temperatureCelsius, 30);
+
+  // Significant city shift (>= 2km) must trigger parallel weather refresh for new city
+  let shiftFetchCount = 0;
+  let shiftSaved = null;
+  await loadLocationAndWeatherProgressively(
+    {
+      async loadCached() { return null; },
+      async saveCached(v) { shiftSaved = v; },
+      async lastKnownLocation() { return { latitude: 14.5995, longitude: 120.9842 }; },
+      async requestFreshLocation() {
+        await sleep(40);
+        return { latitude: 10.3157, longitude: 123.8854 }; // Cebu
+      },
+      async reverseGeocode() {
+        await sleep(60);
+        return 'Cebu City, Philippines';
+      },
+      async fetchWeather() {
+        shiftFetchCount++;
+        await sleep(20);
+        return { temperatureCelsius: 29, weatherCode: 2 };
+      },
+    },
+    () => {},
+    1770000200000
+  );
+  assert.strictEqual(shiftFetchCount, 2);
+  assert.strictEqual(shiftSaved?.locationName, 'Cebu City, Philippines');
 });
