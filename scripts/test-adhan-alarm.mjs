@@ -3,14 +3,18 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  classifyHeadingAccuracy,
   computeDailyPrayerWindow,
+  computeQiblaInfo,
   evaluatePrayerArrival,
+  evaluateQiblaAlignment,
   formatHijriDate,
   getHijriDate,
   formatPrayerTime,
   getIslamicEventInfo,
   buildRollingPrayerAlarms,
   nextPrayerOccurrence,
+  smoothCompassHeading,
 } from '../src/domain/prayer-calendar.ts';
 import {
   createPrayerAlertCoordinator,
@@ -461,4 +465,41 @@ test('HomeScreen architecture: clean seam, zero low-level notification imports &
   // Verify low-level notification functions are not imported in screens
   assert.doesNotMatch(indexTsx, /from ['"]\.\.\/services\/notifications['"]/, 'HomeScreen must not import low-level notification services');
   assert.doesNotMatch(indexTsx, /from ['"]\.\.\/services\/adhan-alarm['"]/, 'HomeScreen must not import raw native adhan alarm module');
+});
+
+test('Domain Qibla Calculator: reference bearings, Haversine distance, alignment & smoothing', () => {
+  const vectors = [
+    { name: 'Manila', lat: 14.5995, lng: 120.9842, bearing: 289.0363, cardinal: 'WNW', distanceKm: 8525 },
+    { name: 'London', lat: 51.5074, lng: -0.1278, bearing: 118.9872, cardinal: 'ESE', distanceKm: 4794 },
+    { name: 'NewYork', lat: 40.7128, lng: -74.0060, bearing: 58.4817, cardinal: 'ENE', distanceKm: 10306 },
+    { name: 'Tokyo', lat: 35.6762, lng: 139.6503, bearing: 292.9987, cardinal: 'WNW', distanceKm: 9472 },
+    { name: 'Jakarta', lat: -6.2088, lng: 106.8456, bearing: 295.1518, cardinal: 'WNW', distanceKm: 7920 },
+  ];
+
+  for (const v of vectors) {
+    const info = computeQiblaInfo({ latitude: v.lat, longitude: v.lng });
+    assert.ok(Math.abs(info.bearingDegrees - v.bearing) < 0.01, `${v.name} bearing mismatch`);
+    assert.strictEqual(info.cardinalDirection, v.cardinal);
+    assert.strictEqual(info.distanceKm, v.distanceKm);
+  }
+
+  const aligned = evaluateQiblaAlignment(289.0, 292.0);
+  assert.strictEqual(aligned.isAligned, true);
+  assert.strictEqual(aligned.guidanceText, 'Facing Qibla');
+  assert.strictEqual(aligned.dialRotationDegrees, -292.0);
+  assert.strictEqual(aligned.pointerRotationDegrees, -3.0);
+
+  const turnRight = evaluateQiblaAlignment(289.0, 260.0);
+  assert.strictEqual(turnRight.isAligned, false);
+  assert.strictEqual(turnRight.guidanceText, 'Turn Right 29°');
+
+  const turnLeftWrap = evaluateQiblaAlignment(350.0, 10.0);
+  assert.strictEqual(turnLeftWrap.isAligned, false);
+  assert.strictEqual(turnLeftWrap.guidanceText, 'Turn Left 20°');
+
+  assert.ok(Math.abs(smoothCompassHeading(355, 5, 0.25) - 357.5) < 0.001);
+  assert.strictEqual(classifyHeadingAccuracy(3), 'high');
+  assert.strictEqual(classifyHeadingAccuracy(2), 'medium');
+  assert.strictEqual(classifyHeadingAccuracy(1), 'low');
+  assert.strictEqual(classifyHeadingAccuracy(0), 'uncalibrated');
 });

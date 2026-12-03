@@ -18,6 +18,7 @@ import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-au
 import { Ionicons } from '@expo/vector-icons';
 import { MonthWindowCountdown } from '../components/month-window-countdown';
 import { PostSalahDuaModal } from '../components/post-salah-dua-modal';
+import { QiblaCompassModal } from '../components/qibla-compass-modal';
 import { InAppUpdateModal } from '../components/in-app-update-modal';
 import {
   checkForUpdate,
@@ -28,6 +29,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getSharedPrayerAlertCoordinator } from '../adapters/expo-prayer-platform-adapter';
 import {
   computeDailyPrayerWindow,
+  computeQiblaInfo,
   evaluatePrayerArrival,
   formatHijriDate,
   formatPrayerTime,
@@ -128,6 +130,7 @@ export default function HomeScreen() {
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isNotificationsEnabled, setIsNotificationsEnabled] = useState<boolean>(true);
+  const [isQiblaModalVisible, setIsQiblaModalVisible] = useState<boolean>(false);
   const [isDuaModalVisible, setIsDuaModalVisible] = useState<boolean>(false);
 
   // Audio players from expo-audio (Standard Adhan and Fajr Adhan)
@@ -526,6 +529,8 @@ export default function HomeScreen() {
       iconName: iconMap[raw.eventToken] || 'moon',
     };
   }, [todayDateString]);
+
+  const qiblaInfo = useMemo(() => computeQiblaInfo(coords), [coords]);
 
   // Synchronize single authoritative alarm queue + post-Salah Du'a reminders via coordinator
   useEffect(() => {
@@ -1164,6 +1169,34 @@ export default function HomeScreen() {
           )}
         </View>
 
+        {/* QUICK ACCESS: QIBLA DIRECTION CARD */}
+        <Pressable
+          onPress={() => setIsQiblaModalVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Open Qibla Compass modal"
+          style={({ pressed }) => [
+            styles.postSalahActionCard,
+            isDark ? styles.postSalahCardDark : styles.postSalahCardLight,
+            pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
+          ]}>
+          <View style={styles.postSalahCardLeft}>
+            <View style={[styles.postSalahIconBox, { backgroundColor: 'rgba(16, 185, 129, 0.14)' }]}>
+              <Ionicons name="compass-outline" size={21} color="#059669" />
+            </View>
+            <View style={styles.postSalahTextWrap}>
+              <Text style={[styles.postSalahCardTitle, { color: themeTextColor }]}>
+                Qibla Direction
+              </Text>
+              <Text style={[styles.postSalahCardSubtitle, { color: themeSecondaryTextColor }]}>
+                {`${Math.round(qiblaInfo.bearingDegrees)}° ${qiblaInfo.cardinalDirection} · ${qiblaInfo.distanceKm.toLocaleString('en-US')} km to Kaaba`}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.postSalahArrowBox}>
+            <Ionicons name="chevron-forward" size={18} color={themeSecondaryTextColor} />
+          </View>
+        </Pressable>
+
         {/* QUICK ACCESS: POST-SALAH DU'A & ADHKAR CARD */}
         <Pressable
           onPress={() => setIsDuaModalVisible(true)}
@@ -1171,6 +1204,7 @@ export default function HomeScreen() {
           accessibilityLabel="Open Post-Salah Du'a and Adhkar modal"
           style={({ pressed }) => [
             styles.postSalahActionCard,
+            { marginTop: 12 },
             isDark ? styles.postSalahCardDark : styles.postSalahCardLight,
             pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
           ]}>
@@ -1294,6 +1328,16 @@ export default function HomeScreen() {
         </View>
 
       </ScrollView>
+
+      {/* QIBLA COMPASS MODAL */}
+      <QiblaCompassModal
+        visible={isQiblaModalVisible}
+        onClose={() => setIsQiblaModalVisible(false)}
+        isDark={isDark}
+        coords={coords}
+        locationName={locationName}
+        isFallbackLocation={locationName === FALLBACK_LOCATION.name}
+      />
 
       {/* POST-SALAH DU'A & ADHKAR MODAL */}
       <PostSalahDuaModal

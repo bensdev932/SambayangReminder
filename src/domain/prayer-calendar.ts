@@ -11,7 +11,7 @@
  * UI concerns (icons, gradient colours) are mapped from the symbolic tokens
  * returned here by the screen that renders them.
  */
-import { CalculationMethod, Coordinates, Madhab, PrayerTimes } from 'adhan';
+import { CalculationMethod, Coordinates, Madhab, PrayerTimes, Qibla } from 'adhan';
 
 export type PrayerName = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
 
@@ -418,4 +418,135 @@ export function evaluatePrayerArrival(
   }
   return { arrivedPrayer: null, nextPlayedKey: key };
 }
+
+// ---------------------------------------------------------------------------
+// Qibla direction & compass alignment (adapted from osama10/OBComapssView MIT)
+// ---------------------------------------------------------------------------
+
+export const KAABA_COORDINATES: GeoCoordinates = {
+  latitude: 21.4225241,
+  longitude: 39.8261818,
+};
+
+const EARTH_MEAN_RADIUS_KM = 6371.0088;
+export const QIBLA_ALIGNMENT_TOLERANCE_DEGREES = 5;
+export const QIBLA_HYSTERESIS_DEGREES = 8;
+
+const CARDINAL_LABELS = [
+  'N', 'NNE', 'NE', 'ENE',
+  'E', 'ESE', 'SE', 'SSE',
+  'S', 'SSW', 'SW', 'WSW',
+  'W', 'WNW', 'NW', 'NNW',
+] as const;
+
+export type HeadingAccuracyLevel = 'high' | 'medium' | 'low' | 'uncalibrated';
+
+export interface QiblaInfo {
+  readonly bearingDegrees: number;
+  readonly cardinalDirection: string;
+  readonly distanceKm: number;
+}
+
+export interface QiblaAlignment {
+  readonly relativeAngleDegrees: number;
+  readonly isAligned: boolean;
+  readonly dialRotationDegrees: number;
+  readonly pointerRotationDegrees: number;
+  readonly guidanceText: string;
+}
+
+export function normalizeDegrees(angle: number): number {
+  const mod = angle % 360;
+  return mod >= 0 ? mod : mod + 360;
+}
+
+export function signedDeltaDegrees(startDeg: number, targetDeg: number): number {
+  let delta = normalizeDegrees(targetDeg - startDeg);
+  if (delta > 180) {
+    delta -= 360;
+  }
+  return delta;
+}
+
+export function getCardinalDirection(degrees: number): string {
+  const normalized = normalizeDegrees(degrees);
+  const index = Math.floor(normalized / 22.5 + 0.5) % CARDINAL_LABELS.length;
+  return CARDINAL_LABELS[index];
+}
+
+export function computeQiblaInfo(coords: GeoCoordinates): QiblaInfo {
+  const bearingDegrees = normalizeDegrees(
+    Qibla(new Coordinates(coords.latitude, coords.longitude))
+  );
+
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const lat1 = toRad(coords.latitude);
+  const lon1 = toRad(coords.longitude);
+  const lat2 = toRad(KAABA_COORDINATES.latitude);
+  const lon2 = toRad(KAABA_COORDINATES.longitude);
+  const dLat = lat2 - lat1;
+  const dLon = lon2 - lon1;
+
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  const distanceKm = Math.round(EARTH_MEAN_RADIUS_KM * c);
+
+  return {
+    bearingDegrees,
+    cardinalDirection: getCardinalDirection(bearingDegrees),
+    distanceKm,
+  };
+}
+
+export function evaluateQiblaAlignment(
+  qiblaBearing: number,
+  headingDegrees: number,
+  toleranceDegrees = QIBLA_ALIGNMENT_TOLERANCE_DEGREES
+): QiblaAlignment {
+  const heading = normalizeDegrees(headingDegrees);
+  const bearing = normalizeDegrees(qiblaBearing);
+  const relativeAngleDegrees = signedDeltaDegrees(heading, bearing);
+  const absDelta = Math.abs(relativeAngleDegrees);
+  const isAligned = absDelta <= toleranceDegrees;
+
+  let guidanceText: string;
+  if (isAligned) {
+    guidanceText = 'Facing Qibla';
+  } else if (relativeAngleDegrees > 0) {
+    guidanceText = `Turn Right ${Math.round(absDelta)}°`;
+  } else {
+    guidanceText = `Turn Left ${Math.round(absDelta)}°`;
+  }
+
+  return {
+    relativeAngleDegrees,
+    isAligned,
+    dialRotationDegrees: -heading,
+    pointerRotationDegrees: relativeAngleDegrees,
+    guidanceText,
+  };
+}
+
+export function smoothCompassHeading(
+  previous: number | null,
+  next: number,
+  alpha = 0.22
+): number {
+  const cleanNext = normalizeDegrees(next);
+  if (previous === null) return cleanNext;
+  const cleanPrev = normalizeDegrees(previous);
+  const delta = signedDeltaDegrees(cleanPrev, cleanNext);
+  return normalizeDegrees(cleanPrev + alpha * delta);
+}
+
+/** Maps Expo LocationHeading accuracy (0=uncalibrated, 1=low, 2=medium, 3=high). */
+export function classifyHeadingAccuracy(accuracy: number): HeadingAccuracyLevel {
+  if (accuracy >= 3) return 'high';
+  if (accuracy === 2) return 'medium';
+  if (accuracy === 1) return 'low';
+  return 'uncalibrated';
+}
+
 
