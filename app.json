@@ -2,7 +2,7 @@
   "expo": {
     "name": "Adhan & Prayer Reminder",
     "slug": "SambayangReminder",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "adhanprayerreminder",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.ben.adhanprayerreminder",
-      "versionCode": 11,
+      "versionCode": 12,
       "adaptiveIcon": {
         "backgroundColor": "#0B132B",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
