@@ -4,7 +4,7 @@
   "minSupportedVersion": "1.0.0",
   "apkFileName": "SambayangReminder.apk",
   "downloadUrl": "https://github.com/bensdev932/SambayangReminder/releases/download/v1.1.1/SambayangReminder.apk",
-  "sha256": "",
+  "sha256": "6b6d786105f6614ea6aca671341bc91e24d65d7c09dd2acd0c8729bcec132eaf",
   "releaseNotes": "Decoupled Open-Meteo weather fetch from the GPS and reverse-geocode waterfall so weather loads immediately using cached or default coordinates and updates progressively when GPS resolves.",
-  "publishedAt": "2026-12-04T07:30:00.000Z"
+  "publishedAt": "2026-12-03T23:56:42.122Z"
 }
